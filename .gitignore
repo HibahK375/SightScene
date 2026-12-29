@@ -1,0 +1,44 @@
+﻿# Secrets and configuration
+.env
+.env.*
+!.env.example
+config.h
+
+# Setup scripts
+setup.bat
+.setup.bat
+
+# Python environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated captures
+captures/*
+
+# Logs
+*.log
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+
+# Directory listings
+directory_structure.txt

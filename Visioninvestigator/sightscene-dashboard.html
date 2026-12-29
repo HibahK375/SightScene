@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SightScene | Edge AI Environmental Intelligence</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <style>
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: #0b0f19; }
+        ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #334155; }
+        @keyframes pulse-slow { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        .pulse-badge { animation: pulse-slow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    </style>
+</head>
+<body class="bg-[#0b0f19] text-slate-200 font-sans h-screen flex flex-col overflow-hidden select-none">
+
+    <header class="bg-[#0f172a] border-b border-slate-800 px-5 py-3 flex justify-between items-center shrink-0 z-20">
+        <div class="flex items-center gap-4">
+            <div class="w-9 h-9 rounded-lg bg-gradient-to-tr from-cyan-600 to-indigo-600 flex items-center justify-center font-bold text-white shadow-[0_0_20px_rgba(6,182,212,0.4)]">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-base font-bold tracking-wider text-white">SIGHTSCENE</h1>
+                    <span class="text-[10px] bg-cyan-950 text-cyan-400 border border-cyan-800 px-1.5 py-0.5 rounded font-mono font-bold">EDGE AI v2.4</span>
+                </div>
+                <p class="text-[11px] text-slate-400">9-DOF Multimodal Sensor Fusion &bull; Privacy-Preserving Trigger</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-5 text-xs font-mono">
+            <div class="bg-slate-900/80 px-3 py-1.5 rounded-lg border border-slate-800 flex items-center gap-3">
+                <div><span class="text-slate-500">HW:</span> <span class="text-cyan-400 font-bold">ESP32-S3</span></div>
+                <div class="w-px h-3 bg-slate-700"></div>
+                <div><span class="text-slate-500">WINDOW HOP:</span> <span class="text-emerald-400 font-bold" id="inf-latency">250 ms</span></div>
+                <div class="w-px h-3 bg-slate-700"></div>
+                <div><span class="text-slate-500">BASELINE:</span> <span class="text-amber-400 font-bold">ADAPTIVE</span></div>
+                <div class="w-px h-3 bg-slate-700"></div>
+                <div class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-slate-600" id="mqtt-dot"></span><span class="text-slate-500" id="mqtt-text">MQTT</span></div>
+            </div>
+
+            <div class="flex items-center gap-2 bg-slate-900/80 px-3 py-1.5 rounded-lg border border-slate-800" id="cam-badge-wrap">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]" id="cam-dot"></span>
+                <span class="text-[11px] font-bold text-slate-300" id="cam-text">CAM: STANDBY (OFF)</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 grid grid-cols-12 overflow-hidden">
+
+        <!-- LEFT PANEL -->
+        <section class="col-span-4 border-r border-slate-800/80 bg-[#0c1222]/60 flex flex-col overflow-hidden">
+            <div class="p-3.5 border-b border-slate-800/80 bg-slate-900/40">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex justify-between">
+                    <span>Alert Classification State</span>
+                    <span class="text-cyan-400" id="alert-rate">0.0 ev/min</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 text-center font-mono">
+                    <div class="bg-slate-900/90 border border-slate-800 p-2 rounded-lg">
+                        <div class="text-[10px] text-slate-400">WEAK (&lt; 2.0σ)</div>
+                        <div class="text-base font-bold text-slate-300" id="count-weak">0</div>
+                    </div>
+                    <div class="bg-amber-950/20 border border-amber-900/50 p-2 rounded-lg">
+                        <div class="text-[10px] text-amber-400 font-bold">MODERATE</div>
+                        <div class="text-base font-bold text-amber-300" id="count-mod">0</div>
+                    </div>
+                    <div class="bg-rose-950/20 border border-rose-900/50 p-2 rounded-lg">
+                        <div class="text-[10px] text-rose-400 font-bold">STRONG</div>
+                        <div class="text-base font-bold text-rose-300" id="count-strong">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="p-3.5 border-b border-slate-800/80">
+                <div class="flex justify-between items-center mb-1">
+                    <span class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Distance Metric ($D_M$) vs Baseline</span>
+                    <span class="text-[10px] font-mono text-rose-400" id="live-dm">Z: 0.00σ</span>
+                </div>
+                <div class="h-28 w-full">
+                    <canvas id="anomalyChart"></canvas>
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-3.5 space-y-3">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex justify-between">
+                    <span>9-DOF Extracted Feature Vector</span>
+                    <span class="text-[10px] text-slate-500 font-mono">LIVE · MQTT</span>
+                </div>
+
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">1. Audio RMS Energy</span><span class="text-cyan-400" id="val-f1">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f1" class="h-full bg-cyan-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">2. Spectral Centroid (Hz)</span><span class="text-cyan-400" id="val-f2">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f2" class="h-full bg-cyan-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">3. Audio Spectral Flux (σ)</span><span class="text-cyan-400" id="val-f3">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f3" class="h-full bg-cyan-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">4. IMU Accel Magnitude ($|\vec{a}|$)</span><span class="text-indigo-400" id="val-f4">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f4" class="h-full bg-indigo-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">5. IMU Std Dev ($\sigma_a$)</span><span class="text-indigo-400" id="val-f5">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f5" class="h-full bg-indigo-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">6. IMU Peak Accel</span><span class="text-indigo-400" id="val-f6">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f6" class="h-full bg-indigo-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">7. Audio Zero-Crossing Rate</span><span class="text-amber-400" id="val-f7">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f7" class="h-full bg-amber-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">8. Audio Spectral Entropy</span><span class="text-emerald-400" id="val-f8">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f8" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-mono"><span class="text-slate-400">9. Multimodal Trigger Score</span><span class="text-cyan-300 font-bold" id="val-f9">—</span></div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="bar-f9" class="h-full bg-gradient-to-r from-cyan-500 to-rose-500 transition-all duration-300" style="width: 0%"></div></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- CENTER PANEL -->
+        <section class="col-span-4 border-r border-slate-800/80 bg-[#090d16] flex flex-col overflow-hidden">
+            <div class="p-3.5 border-b border-slate-800/80 bg-slate-900/40 flex justify-between items-center">
+                <div class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    <span class="text-xs font-bold text-slate-200 uppercase tracking-wider">Progressive Memory Feed</span>
+                </div>
+                <span class="text-[10px] font-mono text-slate-500" id="last-sync">SYNCING...</span>
+            </div>
+            <div id="timeline-container" class="flex-1 overflow-y-auto p-4 space-y-3.5"></div>
+        </section>
+
+        <!-- RIGHT PANEL -->
+        <section class="col-span-4 bg-[#0c1222]/40 flex flex-col overflow-hidden">
+            <div class="p-3.5 border-b border-slate-800/80 bg-slate-900/40">
+                <div class="flex items-center gap-2">
+                    <div class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></div>
+                    <span class="text-xs font-bold text-slate-200 uppercase tracking-wider">Semantic Query Layer (Groq)</span>
+                </div>
+            </div>
+
+            <div class="px-4 pt-3 pb-1 flex flex-wrap gap-1.5 border-b border-slate-800/40">
+                <button onclick="setQuery('Were there any significant impacts today?')" class="text-[11px] bg-slate-800/80 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded border border-slate-700 transition">"Any impacts today?"</button>
+                <button onclick="setQuery('What changed after the last strong alert?')" class="text-[11px] bg-slate-800/80 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded border border-slate-700 transition">"What changed on the desk?"</button>
+                <button onclick="setQuery('Summarize all anomalies between 2 PM and 4 PM.')" class="text-[11px] bg-slate-800/80 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded border border-slate-700 transition">"Summarize anomalies"</button>
+            </div>
+
+            <div id="chat-log" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm select-text">
+                <div class="bg-slate-900/70 border border-slate-800 p-3 rounded-lg text-slate-300 text-xs leading-relaxed">
+                    <span class="text-cyan-400 font-bold font-mono">&gt; SIGHTSCENE MEMORY READY.</span><br>
+                    Query physical history using natural language. I synthesize low-power IMU/Audio signatures with event-triggered visual investigations.
+                </div>
+            </div>
+
+            <div class="p-3.5 bg-slate-900/90 border-t border-slate-800 flex gap-2">
+                <input type="text" id="chat-input" placeholder="Ask about physical events..." class="flex-1 bg-slate-950 border border-slate-700 px-3 py-2 rounded-lg text-xs text-white focus:outline-none focus:border-cyan-500 font-mono select-text disabled:opacity-50" onkeypress="if(event.key === 'Enter') askQuestion()">
+                <button id="send-btn" onclick="askQuestion()" class="bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs px-4 py-2 rounded-lg transition shadow-md font-mono disabled:opacity-50 disabled:cursor-not-allowed">EXPLAIN</button>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        const API_BASE = 'http://localhost:5050';
+
+        const MQTT_HOST = 'localhost';
+        const MQTT_WS_PORT = 9001;
+
+        const HISTORY_MAX = 6;
+
+        let lastEventId = null;
+        let lastTimelineSig = '';
+        let eventHistory = [];
+        let chatHistory = [];
+        let pending = false;
+
+        // -------------------------------------------------------------
+        // Helpers
+        // -------------------------------------------------------------
+        function esc(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => (
+                { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+            ));
+        }
+
+        function formatAnswer(text) {
+            return esc(text).replace(/\*\*(.+?)\*\*/g, '<strong class="text-white">$1</strong>');
+        }
+
+        // -------------------------------------------------------------
+        // Anomaly Distance Metric Line Chart
+        // -------------------------------------------------------------
+        const ctx = document.getElementById('anomalyChart').getContext('2d');
+        const dmChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: Array(20).fill(''),
+                datasets: [{
+                    label: 'Distance Z-Score (σ)',
+                    data: Array(20).fill(0),
+                    borderColor: '#06b6d4',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    tension: 0.35,
+                    fill: true,
+                    backgroundColor: 'rgba(6, 182, 212, 0.08)'
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { display: false },
+                    y: {
+                        min: 0,
+                        max: 6,
+                        grid: { color: '#1e293b' },
+                        ticks: { color: '#64748b', font: { size: 9, family: 'monospace' } }
+                    }
+                },
+                animation: false
+            }
+        });
+
+        function updateFeature(id, pct, text) {
+            document.getElementById(`bar-${id}`).style.width =
+                `${Math.max(2, Math.min(100, pct))}%`;
+            document.getElementById(`val-${id}`).innerText = text;
+        }
+
+        function pushDistanceMetric(z) {
+            document.getElementById('live-dm').innerText = `Z: ${z.toFixed(2)}σ`;
+            dmChart.data.datasets[0].data.shift();
+            dmChart.data.datasets[0].data.push(z);
+            dmChart.data.datasets[0].borderColor =
+                z > 4.0 ? '#f43f5e' : z > 2.0 ? '#f59e0b' : '#06b6d4';
+            dmChart.update();
+        }
+
+        // -------------------------------------------------------------
+        // Real MQTT feed
+        // -------------------------------------------------------------
+        let mqttClient = null;
+
+        function onAudioMessage(p) {
+            updateFeature('f1', Math.min(100, p.rms / 20), p.rms.toFixed(1));
+            updateFeature('f2', Math.min(100, p.centroid / 40), `${Math.round(p.centroid)} Hz`);
+            updateFeature('f3', Math.min(100, Math.abs(p.zFlux) / 6 * 100), p.zFlux.toFixed(2));
+            updateFeature('f7', Math.min(100, p.zcr * 100), p.zcr.toFixed(3));
+            updateFeature('f8', Math.min(100, p.entropy / 8 * 100), p.entropy.toFixed(2));
+        }
+
+        function onImuMessage(p) {
+            updateFeature('f4', Math.min(100, p.rms / 2 * 100), `${p.rms.toFixed(2)} g`);
+            updateFeature('f5', Math.min(100, p.std / 0.5 * 100), `${p.std.toFixed(3)} g`);
+            updateFeature('f6', Math.min(100, p.peak / 2 * 100), `${p.peak.toFixed(2)} g`);
+        }
+
+        function onEventMqttMessage(p) {
+            const maxZ = Math.max(p.audioZ || 0, p.imuZ || 0);
+            pushDistanceMetric(maxZ);
+            updateFeature('f9', Math.min(100, maxZ / 6 * 100), (maxZ / 6).toFixed(2));
+        }
+
+        function connectMqtt() {
+            const clientId = 'sightscene-' + Math.floor(Math.random() * 1e6);
+            mqttClient = new Paho.MQTT.Client(MQTT_HOST, MQTT_WS_PORT, clientId);
+
+            mqttClient.onConnectionLost = () => {
+                document.getElementById('mqtt-dot').className =
+                    'w-1.5 h-1.5 rounded-full bg-rose-500';
+                document.getElementById('mqtt-text').innerText = 'MQTT OFFLINE';
+                setTimeout(connectMqtt, 4000);
+            };
+
+            mqttClient.onMessageArrived = (msg) => {
+                try {
+                    const p = JSON.parse(msg.payloadString);
+
+                    if (msg.destinationName.endsWith('/audio')) onAudioMessage(p);
+                    else if (msg.destinationName.endsWith('/imu')) onImuMessage(p);
+                    else if (msg.destinationName.endsWith('/event')) onEventMqttMessage(p);
+                } catch (e) {
+                    console.error('MQTT handler error:', e, msg.destinationName, msg.payloadString);
+                }
+            };
+
+            mqttClient.connect({
+                onSuccess: () => {
+                    document.getElementById('mqtt-dot').className =
+                        'w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]';
+                    document.getElementById('mqtt-text').innerText = 'MQTT LIVE';
+                    ['audio', 'imu', 'event'].forEach(t =>
+                        mqttClient.subscribe('envmonitor/' + t)
+                    );
+                },
+                onFailure: () => {
+                    document.getElementById('mqtt-dot').className =
+                        'w-1.5 h-1.5 rounded-full bg-rose-500';
+                    document.getElementById('mqtt-text').innerText = 'MQTT FAILED';
+                    setTimeout(connectMqtt, 4000);
+                },
+                useSSL: false,
+                timeout: 5
+            });
+        }
+
+        connectMqtt();
+
+        // -------------------------------------------------------------
+        // Polling backend (event history / DB)
+        // -------------------------------------------------------------
+        async function pollEvents() {
+            try {
+                const res = await fetch(`${API_BASE}/api/events?limit=25`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const events = await res.json();
+                eventHistory = events;
+
+                document.getElementById('last-sync').innerText =
+                    'SYNC: ' + new Date().toLocaleTimeString();
+
+                let weak = 0, mod = 0, strong = 0;
+
+                events.forEach(e => {
+                    if (e.level === 'STRONG') strong++;
+                    else if (e.level === 'MODERATE') mod++;
+                    else weak++;
+                });
+
+                document.getElementById('count-weak').innerText = weak;
+                document.getElementById('count-mod').innerText = mod;
+                document.getElementById('count-strong').innerText = strong;
+
+                if (events.length > 0) {
+                    const newest = events[0];
+
+                    if (
+                        lastEventId !== null &&
+                        newest.id > lastEventId &&
+                        newest.level === 'STRONG'
+                    ) {
+                        triggerCameraFlash(newest.level);
+                    }
+
+                    lastEventId = Math.max(lastEventId ?? 0, newest.id);
+                } else if (lastEventId === null) {
+                    lastEventId = 0;
+                }
+
+                const sig = events.map(e => e.id).join(',');
+
+                if (sig !== lastTimelineSig) {
+                    lastTimelineSig = sig;
+                    renderTimeline(events);
+                }
+            } catch (err) {
+                document.getElementById('last-sync').innerText = 'BACKEND OFFLINE';
+            }
+        }
+
+        function triggerCameraFlash(level) {
+            const dot = document.getElementById('cam-dot');
+            const txt = document.getElementById('cam-text');
+
+            dot.className =
+                "w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,1)] animate-ping";
+            txt.className = "text-[11px] font-bold text-rose-400";
+            txt.innerText = `CAM: INVESTIGATING [${level}]`;
+
+            setTimeout(() => {
+                dot.className =
+                    "w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]";
+                txt.className = "text-[11px] font-bold text-slate-300";
+                txt.innerText = "CAM: STANDBY (OFF)";
+            }, 4000);
+        }
+
+        function renderTimeline(events) {
+            const container = document.getElementById('timeline-container');
+
+            if (!events || events.length === 0) {
+                container.innerHTML =
+                    `<div class="text-slate-600 text-xs font-mono text-center mt-10">No events logged yet. Tap the desk or make a sound.</div>`;
+                return;
+            }
+
+            let html = '';
+
+            events.forEach(e => {
+                const timeStr = new Date(e.received_at_ms).toLocaleTimeString();
+                const isStrong = e.level === 'STRONG';
+                const isMod = e.level === 'MODERATE';
+
+                const badgeBg = isStrong
+                    ? 'bg-rose-950 text-rose-300 border-rose-800'
+                    : isMod
+                    ? 'bg-amber-950 text-amber-300 border-amber-800'
+                    : 'bg-slate-900 text-slate-400 border-slate-800';
+
+                let visionBlock = '';
+                const vj = (
+                    e.vision_json && typeof e.vision_json === 'object'
+                ) ? e.vision_json : null;
+
+                if (vj && vj.before_frame && vj.after_frame) {
+                    const diffs = Array.isArray(vj.changes) ? vj.changes : [];
+
+                    visionBlock = `
+                        <div class="mt-2.5 p-2 bg-slate-950/80 rounded border border-slate-800">
+                            <div class="text-[10px] font-mono text-cyan-400 font-bold uppercase mb-1.5 flex justify-between">
+                                <span>Visual Investigation</span>
+                                <span class="text-slate-500">HOVER TO REVEAL</span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div class="relative group">
+                                    <span class="absolute top-1 left-1 bg-black/70 text-[9px] font-mono px-1 rounded text-slate-300 z-10">t-5s BEFORE</span>
+                                    <img src="${API_BASE}/captures/${encodeURI(vj.before_frame)}" class="rounded border border-slate-800 w-full blur-sm group-hover:blur-none transition cursor-crosshair">
+                                </div>
+                                <div class="relative group">
+                                    <span class="absolute top-1 left-1 bg-black/70 text-[9px] font-mono px-1 rounded text-slate-300 z-10">t+1s AFTER</span>
+                                    <img src="${API_BASE}/captures/${encodeURI(vj.after_frame)}" class="rounded border border-slate-800 w-full blur-sm group-hover:blur-none transition cursor-crosshair">
+                                </div>
+                            </div>
+                            <div class="mt-1.5 text-[11px] font-mono text-emerald-400">
+                                &Delta; Diffs: ${esc(diffs.join(', ') || 'No bounding changes')}
+                            </div>
+                        </div>
+                    `;
+                }
+
+                html += `
+                    <div class="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80 text-xs">
+                        <div class="flex justify-between items-center">
+                            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeBg}">
+                                [${esc(e.level)}]
+                            </span>
+                            <span class="font-mono text-[10px] text-slate-500">${esc(timeStr)}</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2 font-mono text-[11px] mt-2 text-slate-300">
+                            <div>Audio Z: <span class="${(e.audio_z || 0) > 3 ? 'text-rose-400 font-bold' : ''}">${(e.audio_z || 0).toFixed(1)}σ</span></div>
+                            <div>IMU Z: <span class="${(e.imu_z || 0) > 3 ? 'text-rose-400 font-bold' : ''}">${(e.imu_z || 0).toFixed(1)}σ</span></div>
+                        </div>
+                        ${visionBlock}
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+        }
+
+        // -------------------------------------------------------------
+        // Semantic LLM Query Handling
+        // -------------------------------------------------------------
+        function setQuery(text) {
+            if (pending) return;
+            document.getElementById('chat-input').value = text;
+            askQuestion();
+        }
+
+        function setPending(on) {
+            pending = on;
+            document.getElementById('send-btn').disabled = on;
+            document.getElementById('chat-input').disabled = on;
+
+            if (!on) document.getElementById('chat-input').focus();
+        }
+
+        function referencedChips(events) {
+            if (!events || events.length === 0) return '';
+
+            const notable = events.filter(ev => ev.level !== 'WEAK');
+            const weakCount = events.length - notable.length;
+
+            const chips = notable.map(ev =>
+                `<span class="text-[9px] font-mono bg-slate-950 text-cyan-400 border border-slate-800 px-1 rounded">#${esc(ev.id)} [${esc(ev.level)}]</span>`
+            ).join('');
+
+            const weakChip = weakCount
+                ? `<span class="text-[9px] font-mono bg-slate-950 text-slate-500 border border-slate-800 px-1 rounded">+${weakCount} WEAK</span>`
+                : '';
+
+            return `
+                <div class="pt-2 border-t border-slate-800/80 flex gap-1 flex-wrap">
+                    <span class="text-[9px] font-mono text-slate-500">REFERENCED:</span>
+                    ${chips}${weakChip}
+                </div>`;
+        }
+
+        async function askQuestion() {
+            if (pending) return;
+
+            const input = document.getElementById('chat-input');
+            const q = input.value.trim();
+
+            if (!q) return;
+
+            setPending(true);
+            input.value = '';
+
+            const log = document.getElementById('chat-log');
+
+            log.insertAdjacentHTML('beforeend', `
+                <div class="bg-indigo-950/40 border border-indigo-800/50 p-2.5 rounded-lg text-indigo-200 text-xs font-mono text-right whitespace-pre-wrap">${esc(q)}</div>
+            `);
+
+            const loadId = 'load-' + Date.now();
+
+            log.insertAdjacentHTML('beforeend', `
+                <div id="${loadId}" class="text-xs font-mono text-cyan-400 animate-pulse p-2">
+                    &gt; Querying database &amp; analyzing multimodal context...
+                </div>
+            `);
+
+            log.scrollTo(0, log.scrollHeight);
+
+            try {
+                const res = await fetch(`${API_BASE}/api/query`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        question: q,
+                        history: chatHistory
+                    })
+                });
+
+                // A failed response may still contain JSON with diagnostic details.
+                const data = await res.json().catch(() => ({}));
+
+                document.getElementById(loadId)?.remove();
+
+                // Necessary change: show HTTP/API errors instead of treating
+                // the generic backend failure message as a successful answer.
+                const failed = !res.ok || data.busy || !data.answer;
+
+                const answerText = failed
+                    ? (data.answer || `The request failed (HTTP ${res.status}).`)
+                    : data.answer;
+
+                const errorDetails = data.error
+                    ? `
+                        <div class="mt-2 pt-2 border-t border-rose-900/60 text-rose-300 break-words">
+                            <span class="font-bold">Diagnostic:</span>
+                            ${esc(data.error)}
+                        </div>
+                      `
+                    : '';
+
+                log.insertAdjacentHTML('beforeend', `
+                    <div class="bg-slate-900 border ${failed ? 'border-rose-900/70' : 'border-slate-800'} p-3 rounded-lg text-slate-200 text-xs leading-relaxed space-y-2">
+                        <div class="whitespace-pre-wrap">${formatAnswer(answerText)}</div>
+                        ${errorDetails}
+                        ${referencedChips(data.events)}
+                    </div>
+                `);
+
+                // Only successful answers become conversation context.
+                if (!failed) {
+                    chatHistory.push(
+                        { role: 'user', content: q },
+                        { role: 'assistant', content: data.answer }
+                    );
+
+                    chatHistory = chatHistory.slice(-HISTORY_MAX);
+                }
+
+            } catch (err) {
+                document.getElementById(loadId)?.remove();
+
+                log.insertAdjacentHTML('beforeend', `
+                    <div class="bg-slate-900 border border-rose-900/70 p-3 rounded-lg text-xs text-rose-400 leading-relaxed">
+                        <div class="font-bold">&gt; Query request failed.</div>
+                        <div class="mt-1 break-words">${esc(err.message || String(err))}</div>
+                        <div class="mt-1 text-slate-400">
+                            Check that sightsceneServer.py is running on port 5050 and that the browser can reach the backend.
+                        </div>
+                    </div>
+                `);
+
+            } finally {
+                log.scrollTo(0, log.scrollHeight);
+                setPending(false);
+            }
+        }
+
+        setInterval(pollEvents, 2000);
+        pollEvents();
+    </script>
+</body>
+</html>
